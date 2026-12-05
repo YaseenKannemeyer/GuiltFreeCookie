@@ -9,10 +9,10 @@ Tick each box as you go. If one fails, stop, note what you saw (page, time, orde
 | | Staging | Production |
 |---|---|---|
 | Storefront | the `staging` branch preview on Vercel | [guiltfreecookie.me](https://guiltfreecookie.me) |
-| API health | `https://guiltfreecookie-api-staging.azurewebsites.net/guiltFreeCookie/actuator/health` | `https://guiltfreecookie-api.azurewebsites.net/guiltFreeCookie/actuator/health` |
+| API health | the same API as production (one API since 5 December 2026) | `https://guiltfreecookie-api.onrender.com/guiltFreeCookie/actuator/health` |
 | Payments | PayFast **sandbox**: no real money | PayFast **sandbox**: no real money |
 | Courier | ShipLogic **sandbox**: test bookings | ShipLogic **sandbox**: test bookings |
-| Emails | **Captured**: they don't leave the server. Read them in **Admin → Email previews → Demo inbox** | **Real**: sent through Brevo from `hello@guiltfreecookie.me` to the address you enter |
+| Emails | **Real** too: the staging preview uses the production API | **Real**: sent through Brevo from `hello@guiltfreecookie.me` to the address you enter |
 
 - [ ] API health says `"status":"UP"` (if not, wait: it takes about 5 minutes after a deploy)
 - [ ] Note the stock of one cookie in **Admin → Inventory** before you start (you'll check it changes)

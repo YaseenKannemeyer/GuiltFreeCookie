@@ -6,8 +6,7 @@
 set -euo pipefail
 
 case "${1:-}" in
-  staging) api=https://guiltfreecookie-api-staging.azurewebsites.net/guiltFreeCookie ;;
-  production) api=https://guiltfreecookie-api.azurewebsites.net/guiltFreeCookie ;;
+  staging|production) api=https://guiltfreecookie-api.onrender.com/guiltFreeCookie ;;  # one API for both since Dec 2026
   local) api=http://127.0.0.1:8080/guiltFreeCookie ;;
   *) echo "Usage: $0 staging|production|local" >&2; exit 1 ;;
 esac
