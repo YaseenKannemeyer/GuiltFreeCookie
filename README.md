@@ -417,7 +417,7 @@ feature branch ──PR──▶ staging ──PR──▶ main
 |---|---|
 | Storefront | Vercel (`guiltfreecookie.me`, `www` redirects to the apex; DNS on Vercel) |
 | API | Render free web service `guiltfreecookie-api` (Docker, Java 25, Frankfurt, 0.1 CPU, 512 MB), `https://guiltfreecookie-api.onrender.com/guiltFreeCookie` |
-| Database | TiDB Cloud Starter instance `gfc1` (AWS Frankfurt, MySQL-compatible, free quota, $0 spending limit), database `guiltfreecookie`, `ddl-auto=validate` |
+| Database | TiDB Cloud Starter instance `gfc1` (AWS Frankfurt, MySQL-compatible, free quota, $0 spending limit), database `guiltfreecookie`, `ddl-auto=validate`, Hibernate `TiDBDialect` (TiDB rejects MySQL 8's `FOR UPDATE OF <alias>`) |
 | Uploads | Product photos are written to the folder set by `UPLOAD_DIR` and served from `/uploads/**`. Render's disk is wiped on every restart, so only the built-in catalogue photos (restored at startup) survive; new uploads are lost on the next restart |
 
 **Monitoring**

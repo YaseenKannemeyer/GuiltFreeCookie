@@ -21,6 +21,7 @@ The project is wound down to what's free. Decided by the owner on 5 December 202
 - The disk is wiped on every restart. The 12 catalogue photos are restored from the JAR at startup (`DemoData`), so the database points at `cookies/<slug>.webp`. A photo uploaded in Admin is lost at the next restart.
 - Render blocks SMTP ports 587 and 465 on the free plan, so email goes to Brevo on port **2525** (`MAIL_PORT=2525`).
 - Address autocomplete is off (no `GOOGLE_PLACES_API_KEY`); customers type their address.
+- TiDB rejects MySQL 8's `SELECT … FOR UPDATE OF <alias>`, which Hibernate's MySQL dialect uses for every pessimistic lock (carts, orders, email queue, accounts). Render sets `SPRING_JPA_DATABASE_PLATFORM=org.hibernate.community.dialect.TiDBDialect` (from `hibernate-community-dialects`). Without it, adding to cart returned 500 (found and fixed 5 December 2026). Local MySQL keeps the default dialect.
 - Render's free plan sits behind Cloudflare, so the API takes the visitor's address from `CF-Connecting-IP` (`SERVER_TOMCAT_REMOTEIP_REMOTEIPHEADER=CF-Connecting-IP`). Without it, every PayFast notification was seen as coming from Cloudflare and would have been rejected. Checked 5 December 2026: the app logs the real client address, and a request with a forged header is refused by Cloudflare.
 
 ## Old: where it stopped on 7 November 2026 (before the move)
@@ -231,7 +232,7 @@ Brevo only sends, so without this, replies to `hello@` were lost.
 
 ## 1. Hosting
 
-> **History.** Azure was deleted on 5 December 2026; the API now runs on Render and the database on TiDB Cloud (see **Now: free hosting** at the top). The Azure details below are kept for reference. On Render the settings are the same except: `DB_URL` points at TiDB (`sslMode=VERIFY_IDENTITY`), `MAIL_PORT=2525`, `PUBLIC_BASE_URL=https://guiltfreecookie-api.onrender.com/guiltFreeCookie`, `CORS_ALLOWED_ORIGINS` also lists the staging preview, no `GOOGLE_PLACES_API_KEY`, `UPLOAD_DIR` and `JAVA_OPTS` come from the Dockerfile, plus `SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE=5`, `SERVER_TOMCAT_THREADS_MAX=20` and `SERVER_TOMCAT_REMOTEIP_REMOTEIPHEADER=CF-Connecting-IP`.
+> **History.** Azure was deleted on 5 December 2026; the API now runs on Render and the database on TiDB Cloud (see **Now: free hosting** at the top). The Azure details below are kept for reference. On Render the settings are the same except: `DB_URL` points at TiDB (`sslMode=VERIFY_IDENTITY`), `MAIL_PORT=2525`, `PUBLIC_BASE_URL=https://guiltfreecookie-api.onrender.com/guiltFreeCookie`, `CORS_ALLOWED_ORIGINS` also lists the staging preview, no `GOOGLE_PLACES_API_KEY`, `UPLOAD_DIR` and `JAVA_OPTS` come from the Dockerfile, plus `SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE=5`, `SERVER_TOMCAT_THREADS_MAX=20`, `SERVER_TOMCAT_REMOTEIP_REMOTEIPHEADER=CF-Connecting-IP` and `SPRING_JPA_DATABASE_PLATFORM=org.hibernate.community.dialect.TiDBDialect`.
 
 Set up on 3 November 2026; domain added 6 November 2026. Storefront on **Vercel**, API and MySQL on **Azure for Students** (South Africa North). Both environments run `prod,showcase`.
 
