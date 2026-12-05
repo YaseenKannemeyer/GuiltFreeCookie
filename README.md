@@ -58,7 +58,7 @@ Products and the bakery address are sample data, and payments and courier bookin
 | Language and runtime | Java 25 |
 | API framework | Spring Boot 4.1 (Spring MVC, Spring Data JPA / Hibernate, Bean Validation) |
 | Security | Spring Security, JWT (jjwt), BCrypt |
-| Database | MySQL 8 (Azure Database for MySQL); H2 in the local demo profile |
+| Database | MySQL 8 locally; TiDB Cloud Starter (MySQL-compatible) when hosted; H2 in the local demo profile |
 | Email | Spring Mail, Thymeleaf templates, Brevo SMTP |
 | PDFs | OpenHTMLtoPDF (receipts, invoices) |
 | Images | ImageIO WebP plugin |
@@ -68,7 +68,7 @@ Products and the bakery address are sample data, and payments and courier bookin
 | Frontend | Vue 3, Vue Router, Vite, Tailwind CSS, Axios, GSAP |
 | Frontend tests | Node's built-in test runner, a browser responsive check |
 | CI/CD | GitHub Actions |
-| Hosting | Azure App Service (API), Azure MySQL, Vercel (storefront and DNS) |
+| Hosting | Render free plan (API, Docker), TiDB Cloud Starter (database), Vercel (storefront and DNS) |
 | Third parties | PayFast (payments), ShipLogic / The Courier Guy (courier), Google Places (address search), Brevo (sending email), ImprovMX (receiving email) |
 
 ---
@@ -172,7 +172,7 @@ Spring profiles: `demo` (H2, no external services), `prod` (production settings)
 
 **Abuse protection**
 - `RateLimitFilter`: per-IP fixed-window limits, for example 10 tries per 5 minutes on admin and customer sign-in, 5 newsletter sign-ups and 5 contact messages per hour, 30 carts and 20 checkouts per hour.
-- `ClientAddressFilter` strips the port from the forwarded client address so limits and the PayFast check see the real client behind Azure.
+- `ClientAddressFilter` strips the port from the forwarded client address so limits and the PayFast check see the real client behind a proxy.
 - Request validation with Bean Validation on every input; `GlobalExceptionHandler` returns safe error bodies.
 
 **Payments**
@@ -393,15 +393,13 @@ Two GitHub Actions workflows live in [.github/workflows/](.github/workflows). Fu
 ```
 feature branch ──PR──▶ staging ──PR──▶ main
                          │               │
-        tests + auto-deploy to staging   tests only; production is deployed by hand
+                    tests only       tests, then Render deploys the API by itself
 ```
 
-**1. `deploy-api.yml`: Verify and deploy API**
-- **Triggers:** a push or pull request touching `src/**`, `pom.xml`, the product images or the workflow itself; or a manual run (`workflow_dispatch`) where you choose `staging` or `production`.
-- **`verify` job** (every trigger): checks out the code, installs Temurin Java 25 with the Maven cache, runs `./mvnw -B verify` (all tests plus packaging) and uploads the JAR as an artifact.
-- **`deploy` job** (needs `verify`): runs for a **push to `staging`** (deploys to staging) or a **manual run**. A manual production deploy is refused unless it runs from `main`.
-- It targets the GitHub **environment** `staging` or `production`. The environment holds the variable `AZURE_WEBAPP_NAME` and the secret `AZURE_WEBAPP_PUBLISH_PROFILE`; if the app name isn't set, the deploy is skipped with a warning instead of failing.
-- `azure/webapps-deploy` then pushes the JAR to the Azure App Service. Jobs queue per environment (`concurrency`), so two deploys never overlap.
+**1. `deploy-api.yml`: Verify API**
+- **Triggers:** a push or pull request touching `src/**`, `pom.xml`, the `Dockerfile`, the product images or the workflow itself; or a manual run.
+- **`verify` job:** checks out the code, installs Temurin Java 25 with the Maven cache and runs `./mvnw -B verify` (all tests plus packaging).
+- It doesn't deploy. **Render** builds the [Dockerfile](Dockerfile) from `main` once the checks on that commit pass (Auto-Deploy: After CI Checks Pass), and only when a commit touches the API's files (build filter).
 
 **2. `frontend.yml`: Verify storefront**
 - **Triggers:** a push or pull request touching `frontend/**`.
@@ -409,7 +407,7 @@ feature branch ──PR──▶ staging ──PR──▶ main
 
 **Branch rules**
 - `main` is protected by a ruleset: pull request required, one approval, stale approvals dismissed, no force push, no deletion.
-- Production API deploys are manual and only from `main`; staging deploys on every push to `staging`.
+- The API deploys only from `main` (Render). There is no separate staging API: the staging storefront talks to the same API.
 
 ---
 
@@ -418,18 +416,19 @@ feature branch ──PR──▶ staging ──PR──▶ main
 | Piece | Where |
 |---|---|
 | Storefront | Vercel (`guiltfreecookie.me`, `www` redirects to the apex; DNS on Vercel) |
-| API | Azure App Service, Java 25, Always On, HTTPS only, TLS 1.2, FTP off; one app for staging, one for production |
-| Database | Azure Database for MySQL, separate staging and production databases, backups on, `ddl-auto=validate` |
-| Uploads | Product photos are written to the folder set by `UPLOAD_DIR` and served from `/uploads/**` |
+| API | Render free web service `guiltfreecookie-api` (Docker, Java 25, Frankfurt, 0.1 CPU, 512 MB), `https://guiltfreecookie-api.onrender.com/guiltFreeCookie` |
+| Database | TiDB Cloud Starter instance `gfc1` (AWS Frankfurt, MySQL-compatible, free quota, $0 spending limit), database `guiltfreecookie`, `ddl-auto=validate` |
+| Uploads | Product photos are written to the folder set by `UPLOAD_DIR` and served from `/uploads/**`. Render's disk is wiped on every restart, so only the built-in catalogue photos (restored at startup) survive; new uploads are lost on the next restart |
 
 **Monitoring**
 - **Better Stack:** uptime monitors for the storefront, the API health and the dependencies group; heartbeats for the 5-minute reservation job and the daily flow job; a public status page at [status.guiltfreecookie.me](https://status.guiltfreecookie.me).
 - **Sentry:** error reporting for the API and the web app (EU region, no personal data).
-- **Grafana Cloud:** the API pushes request, error, JVM, database-pool and shop metrics over OTLP every minute; a dashboard JSON is in [docs/grafana/](docs/grafana). Azure metrics are read through a read-only identity.
+- **Grafana Cloud:** the API pushes request, error, JVM, database-pool and shop metrics over OTLP every minute; a dashboard JSON is in [docs/grafana/](docs/grafana).
 - **Actuator:** health, readiness and a dependencies group.
 
 **Operational notes**
-- The API takes about 3 to 4.5 minutes to start on the current plan, so the container start limit is raised to 600 seconds. Never restart or deploy staging and production at the same time (they share one plan and one core).
+- The API takes about 2 minutes to start on Render's free plan (103 s on the first deploy), plus about 1 minute to build. It sleeps after 15 minutes without traffic; Better Stack's checks every 3 minutes keep it awake.
+- Render's free plan sits behind Cloudflare, so the API reads the visitor's address from `CF-Connecting-IP` (`SERVER_TOMCAT_REMOTEIP_REMOTEIPHEADER`). Without it, the PayFast IP check and rate limiting would only see Cloudflare.
 - Domain `guiltfreecookie.me` was claimed through the GitHub Student Developer Pack.
 
 ---

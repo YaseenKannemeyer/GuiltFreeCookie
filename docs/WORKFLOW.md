@@ -1,25 +1,27 @@
 # How a change gets to production
 
-This guide follows one change from your laptop to `guiltfreecookie.me`. It covers the branches and their rules, the tests, the GitHub Actions, how Azure (API) and Vercel (storefront) get the new code, and how the site is watched once it's live.
+This guide follows one change from your laptop to `guiltfreecookie.me`. It covers the branches and their rules, the tests, the GitHub Actions, how Render (API) and Vercel (storefront) get the new code, and how the site is watched once it's live.
 
 ## The big picture
 
 ```
 your laptop ──push──▶ feature branch ──PR──▶ staging ──PR──▶ main
                                                 │              │
-                          GitHub Actions: tests + deploy       │  GitHub Actions: tests only
+                             GitHub Actions: tests             GitHub Actions: tests
                                                 ▼              ▼
-                          Azure  guiltfreecookie-api-staging   Azure  guiltfreecookie-api   ◀── deployed by hand (step 7)
                           Vercel staging preview               Vercel guiltfreecookie.me    ◀── deploys by itself
+                                                               Render guiltfreecookie-api   ◀── deploys by itself once the tests pass
 ```
+
+Since 5 December 2026 there is **one API** on Render's free plan, with its database on TiDB Cloud. The staging preview storefront talks to that same API, so there's no staging backend to test API changes on: test them locally (step 2) before they reach `main`.
 
 | | Staging | Production |
 |---|---|---|
 | Branch | `staging` | `main` |
 | Storefront (Vercel) | the `staging` branch preview URL | [guiltfreecookie.me](https://guiltfreecookie.me) |
-| API (Azure App Service) | `guiltfreecookie-api-staging` | `guiltfreecookie-api` |
-| Database (Azure MySQL `gfc-mysql`) | `guiltfreecookie_staging` | `guiltfreecookie` |
-| API deploys | automatically on every push to `staging` | only when someone runs the workflow by hand |
+| API (Render `guiltfreecookie-api`) | the same API as production | `https://guiltfreecookie-api.onrender.com/guiltFreeCookie` |
+| Database (TiDB Cloud `gfc1`) | the same database as production | `guiltfreecookie` |
+| API deploys | none | automatically when a push to `main` changes the API's files and its tests pass |
 | Storefront deploys | automatically on every push to `staging` | automatically on every push to `main` |
 
 Both run the `prod,showcase` profiles: PayFast and ShipLogic sandboxes, so no real money moves and no real courier is booked.
@@ -69,7 +71,7 @@ bash scripts/run-demo.sh
 - Admin: http://127.0.0.1:5173/admin (`owner@example.com` / `DemoCookies123!`, local only)
 - Emails appear under **Admin → Email previews → Demo inbox**
 
-The demo uses its own throwaway database (H2 under `target/demo/`) and never touches Azure.
+The demo uses its own throwaway database (H2 under `target/demo/`) and never touches the hosted one.
 
 Run the same tests GitHub will run:
 
@@ -103,19 +105,17 @@ GitHub Actions runs the tests for whatever you changed:
 
 Wait for green ticks, then merge.
 
-### 5. The merge deploys staging by itself
+### 5. The merge updates the staging storefront
 
 Merging puts the change on `staging`, and that push starts:
 
 | What | Happens |
 |---|---|
-| **Verify and deploy API** | Tests the backend, builds the jar and deploys it to `guiltfreecookie-api-staging`. Runs only if backend files changed |
+| **Verify API** | Tests the backend. Runs only if backend files changed. Nothing is deployed |
 | **Verify storefront** | Tests and builds the frontend. Runs only if frontend files changed |
 | **Vercel** | Builds the storefront and publishes the staging preview. Runs on every push |
 
-The API takes **about 4–5 minutes to start** after a deploy (it's a small, shared Azure plan). While it starts, the staging storefront can show errors. That's normal.
-
-Check it's back: `https://guiltfreecookie-api-staging.azurewebsites.net/guiltFreeCookie/actuator/health` should say `"status":"UP"`.
+The staging preview uses the live API, so backend changes only show up there after step 7.
 
 ### 6. Test on staging
 
@@ -123,26 +123,19 @@ On the staging storefront, try what you changed, then go through the main path:
 - Browse, add to cart, check out with a PayFast **sandbox** payment
 - Check the order in **Admin → Orders** and that its email arrived (staging's inbox is under **Admin → Email previews**)
 - If you changed delivery: address search, courier quote, and **Book courier** on a paid order
-- Glance at Sentry (`staging` environment) and the Grafana dashboard (Environment `staging`) for new errors
+- Glance at Sentry and the Grafana dashboard for new errors
+- Remember the preview writes into the same database as `guiltfreecookie.me` (sandbox orders only)
 
 ### 7. Release to production
 
 **a. Merge `staging` into `main`.** Open a pull request from `staging` into `main` (`gh pr create --base main --head staging`), get the approval (or use the admin bypass), and merge.
 
 That push to `main`:
-- runs the tests again (**Verify and deploy API** and/or **Verify storefront**), but **does not deploy the API**
+- runs the tests again (**Verify API** and/or **Verify storefront**)
 - makes **Vercel** rebuild and publish `guiltfreecookie.me` by itself
+- makes **Render** build and deploy the API by itself, once the tests on that commit pass and only if the API's files changed (`src/`, `pom.xml`, `Dockerfile`, cookie images)
 
-**b. Deploy the API to production by hand.** Do this before Vercel's build finishes, or right after the merge:
-
-- On GitHub: **Actions → Verify and deploy API → Run workflow**, branch **`main`**, environment **`production`**, **Run workflow**
-- Or in the terminal: `gh workflow run deploy-api.yml --ref main -f environment=production`
-
-It tests again and deploys to `guiltfreecookie-api`. If you start it from any branch other than `main`, it stops with "Production deploys must run from main".
-
-**c. Wait until production answers** (about 5 minutes): `https://guiltfreecookie-api.azurewebsites.net/guiltFreeCookie/actuator/health` says `UP`. Then do a quick check on `guiltfreecookie.me`.
-
-**Never restart or deploy staging and production at the same time.** They share one small server, and starting both at once can take both down. Wait for one to answer before touching the other.
+**b. Wait until the API answers.** On the free plan a deploy takes a few minutes (about 1 to build, then the start). Watch it in the Render dashboard or with `render deploys list srv-dc9prgbrjlhs73fr4qm0`. When `https://guiltfreecookie-api.onrender.com/guiltFreeCookie/actuator/health` says `UP`, do a quick check on `guiltfreecookie.me`.
 
 ### 8. Bring `staging` level with `main` (only if needed)
 
@@ -156,36 +149,21 @@ git checkout staging && git pull && git merge origin/main && git push
 
 There are two workflows in `.github/workflows/`. Neither runs on changes it doesn't cover (for example, editing only `docs/` runs nothing).
 
-### Verify and deploy API (`deploy-api.yml`)
+### Verify API (`deploy-api.yml`)
 
-Runs when `src/`, `pom.xml`, cookie images or the workflow itself change.
-
-| Trigger | `verify` job | `deploy` job |
-|---|---|---|
-| Pull request | ✅ | — |
-| Push to `staging` | ✅ | ✅ deploys to staging |
-| Push to `main` | ✅ | — (production is by hand) |
-| Run by hand (**Run workflow**) | ✅ | ✅ to the environment you pick |
-
-- **`verify`**: sets up Java 25, runs `./mvnw -B verify` (every backend test, then the jar build) and keeps the jar for the next job.
-- **`deploy`**: picks a GitHub **environment** (`staging` or `production`). Each environment holds two values:
-  - `AZURE_WEBAPP_NAME` (a variable): `guiltfreecookie-api-staging` or `guiltfreecookie-api`
-  - `AZURE_WEBAPP_PUBLISH_PROFILE` (a secret): the App Service's publish profile, a deploy password downloaded from Azure
-
-  It uploads the jar with `azure/webapps-deploy`. Azure then restarts the app on the new jar.
-
-Two runs for the same environment never deploy at once; the second waits.
+Runs when `src/`, `pom.xml`, the `Dockerfile`, cookie images or the workflow itself change, on pull requests and pushes to `main` and `staging`. It sets up Java 25 and runs `./mvnw -B verify` (every backend test, then the jar build). It **doesn't deploy**: Render watches `main` and deploys once this check passes (below).
 
 ### Verify storefront (`frontend.yml`)
 
 Runs when `frontend/` changes, on pull requests and pushes to `main` and `staging`. It runs `npm ci`, `npm test` and `npm run build`. It **doesn't deploy**: Vercel does that on its own (below).
 
-## How the backend reaches Azure
+## How the backend reaches Render
 
-- **Azure App Service** (Linux, Java 25, plan `asp-guiltfreecookie`, B1) runs the jar, one app per environment.
-- **Settings** (database password, PayFast, ShipLogic, Google, Brevo, Sentry, Grafana keys) are App Service **environment variables**, never in the repo. They're in the Azure portal under the app → **Settings → Environment variables**, or `az webapp config appsettings list`. **Changing a setting restarts the app.**
-- **Database**: Azure MySQL `gfc-mysql`, reachable only from Azure services.
-- **Startup**: about 4–5 minutes. Azure allows up to 10 (`WEBSITES_CONTAINER_START_TIME_LIMIT=600`) before it calls the start a failure.
+- **Render** (free web service `guiltfreecookie-api`, Frankfurt, 0.1 CPU, 512 MB) builds the [Dockerfile](../Dockerfile) from `main` and runs it. Auto-deploy is set to **After CI Checks Pass**, with a build filter so docs- or frontend-only commits don't restart the API.
+- **Settings** (database password, PayFast, ShipLogic, Brevo, Sentry, Grafana keys) are Render **environment variables**, never in the repo: Render dashboard → the service → **Environment**. **Changing a setting redeploys the app.**
+- **Database**: TiDB Cloud Starter `gfc1` (AWS Frankfurt, MySQL-compatible), over TLS. Free quota with a $0 spending limit.
+- **Sleep**: the free plan sleeps after 15 minutes without traffic; Better Stack's checks every 3 minutes keep it awake.
+- **Disk**: wiped on every restart. Catalogue photos are restored from the jar at startup; photos uploaded in Admin don't survive a restart.
 
 ## How the frontend reaches Vercel
 
@@ -206,7 +184,7 @@ Runs when `frontend/` changes, on pull requests and pushes to `main` and `stagin
 | **Better Stack** heartbeats | Production's background jobs: **Reservations** (frees stock from unpaid checkouts, every 5 minutes) and **Daily flows** (09:00 marketing emails) | The API pings a secret URL after each run. No ping in time → alert. Daily flows always alerts while `showcase` is on, because that job is off | Email |
 | **Status page** | [status.guiltfreecookie.me](https://status.guiltfreecookie.me): the three production monitors, for customers | Built by Better Stack from the monitors above | — |
 | **Sentry** | Errors in the API (`guiltfreecookie-api`) and in shoppers' browsers (`guiltfreecookie-web`), on both production and staging | The app sends each crash with where it happened. No personal data | Email on each new kind of error |
-| **Grafana Cloud** dashboard | Shop numbers (orders, revenue, emails, courier quotes and bookings, address searches), API health (requests, errors, response time, memory, database pool) and Azure (CPU, memory, restarts, MySQL) | Every minute, each API pushes its numbers to Grafana (`OTLP_METRICS_*` settings). Grafana reads the Azure numbers itself with a read-only Azure login. Pick **production** or **staging** at the top | Nothing alerts yet; open it to look: [broadtarantula971.grafana.net](https://broadtarantula971.grafana.net) |
+| **Grafana Cloud** dashboard | Shop numbers (orders, revenue, emails, courier quotes and bookings, address searches), API health (requests, errors, response time, memory, database pool) | Every minute the API pushes its numbers to Grafana (`OTLP_METRICS_*` settings). Pick **production** at the top | Nothing alerts yet; open it to look: [broadtarantula971.grafana.net](https://broadtarantula971.grafana.net) |
 | **Grafana synthetic checks** (planned) | Both storefronts and APIs, SSL expiry, the email MX record. Production every 5 minutes, staging less often | Grafana's probes visit each URL | Grafana alerts |
 
 **After a release, look at:** the status page (all green), Sentry (no new issues for `production`) and the Grafana dashboard (Environment `production`: requests flowing, no 5xx spike).
@@ -215,9 +193,9 @@ Runs when `frontend/` changes, on pull requests and pushes to `main` and `stagin
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| API health doesn't answer for a few minutes after a deploy | Normal startup (4–5 minutes) | Wait. Don't restart it, which starts the clock again |
-| Still down after 10 minutes | The start failed | Azure portal → the app → **Log stream**, or check Sentry |
+| API health doesn't answer for a few minutes after a deploy | Normal startup on the free plan | Wait. Don't restart it, which starts the clock again |
+| Still down after 10 minutes | The start failed | Render dashboard → the service → **Logs** (or `render logs -r srv-dc9prgbrjlhs73fr4qm0`), or check Sentry |
+| First request is very slow | The API was asleep (Better Stack checks stopped?) | Check the Better Stack API monitor still points at `guiltfreecookie-api.onrender.com` |
 | Vercel build failed after a merge | The API was restarting longer than the 10-minute retry | Vercel → Deployments → **Redeploy** once the API answers |
-| Production deploy says "must run from main" | The workflow was started from another branch | Run it again with branch **main** |
 | Better Stack "Daily flows" down | Expected while `showcase` is on | Pause it in Better Stack |
 | Tests fail on GitHub but pass locally | Usually Java/Node version, or a test that depends on time or order | Open the run's log on the **Actions** tab |

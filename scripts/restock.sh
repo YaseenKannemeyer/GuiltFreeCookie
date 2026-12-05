@@ -4,8 +4,7 @@
 set -euo pipefail
 
 case "${1:-}" in
-  staging) api=https://guiltfreecookie-api-staging.azurewebsites.net/guiltFreeCookie ;;
-  production) api=https://guiltfreecookie-api.azurewebsites.net/guiltFreeCookie ;;
+  staging|production) api=https://guiltfreecookie-api.onrender.com/guiltFreeCookie ;;  # one API for both since Dec 2026
   *) echo "Usage: $0 staging|production [level]" >&2; exit 1 ;;
 esac
 level="${2:-10000}"
